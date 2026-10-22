@@ -1,0 +1,347 @@
+---
+title: "Homework3"
+format: html
+html:
+    embed-resources: true
+author: Emilia Ilioski
+editor: visual
+---
+
+This is the link to the repo: <https://github.com/emiilioski/Stats-506-Coursework.git>
+
+Problem 1
+
+```{r}
+#part a
+library(foreign)
+demo <- read.xport("DEMO_I.xpt.txt")
+aux <- read.xport("AUX_I.xpt.txt")
+#head(aux)
+#head(demo)
+df <- merge(demo, aux, by = "SEQN")
+dim(df)
+head(df)
+```
+
+The dimensions are 4582 by 119
+
+```{r}
+#part b
+df$gender <- factor(df$RIAGENDR, levels = c(1,2), labels = c("Male", "Female"))
+df$citizen <- factor(df$DMDCITZN, levels = c(1,2), labels = c("Citizen", "Not Citizen"))
+df$kids5 <- df$DMDHHSZA
+incomeCodes  <- c(1:10, 14, 15)
+incomeLabels <- c("$0-4,999", "$5,000-9,999", "$10,000-14,999", "$15,000-19,999",
+                "$20,000-24,999", "$25,000-34,999", "$35,000-44,999",
+                "$45,000-54,999", "$55,000-64,999", "$65,000-74,999",
+                "$75,000-99,999", "$100,000 and over")
+df$income <- factor(df$INDHHIN2, levels = incomeCodes, labels = incomeLabels, ordered = TRUE)
+```
+
+The issue with the annual household income is that there is a "\$20,000 and over" (code 12) and a "under \$20,000" (code 13) and this messes up the order (as everything prior to them was buckets in increasing order). Thus, I decided to have codes 12 and 13 as NA's which leaves codes 1-10 and 14,15 in increasing order spanning from 0 to over 100,000.
+
+```{r}
+#part c
+library(broom)
+library(dplyr)
+library(knitr)
+df$incomeNumeric <- as.numeric(factor(df$INDHHIN2, levels = incomeCodes, ordered = TRUE))
+model1R <- glm(AUXTWIDR ~ gender, family = poisson, data = df)
+model2R <- glm(AUXTWIDR ~ gender + citizen + kids5 + incomeNumeric, family = poisson, data = df)
+model1L <- glm(AUXTWIDL ~ gender, family = poisson, data = df)
+model2L <- glm(AUXTWIDL ~ gender + citizen + kids5 + incomeNumeric, family = poisson, data = df)
+models <- list(
+  "1R: Right ear, gender" = model1R,
+  "2R: Right ear, all covariates" = model2R,
+  "1L: Left ear, gender" = model1L,
+  "2L: Left ear, all covariates" = model2L
+)
+IRRtable <- bind_rows(
+  lapply(names(models), function(modelName) {
+    tidy(models[[modelName]], conf.int = TRUE) %>%
+      filter(term != "(Intercept)") %>%
+      mutate(
+        Model = modelName,
+        IRR = exp(estimate),
+        lowerCI = exp(estimate - 1.96 * std.error),
+        upperCI = exp(estimate + 1.96 * std.error),
+        pvalue = p.value
+      ) %>%
+      select(Model, term, IRR, lowerCI, upperCI, pvalue)
+  })
+)
+kable(
+  IRRtable,
+  digits = 5,
+  col.names = c(
+    "Model", "Predictor", "IRR",
+    "95% CI Lower", "95% CI Upper", "P-value"
+  ),
+  caption = "Incidence Rate Ratios"
+)
+
+modelStats <- bind_rows(
+  lapply(names(models), function(modelName) {
+    model <- models[[modelName]]
+    nullModel <- update(model, . ~ 1, data = model.frame(model))
+    data.frame(
+      Model = modelName,
+      N = nobs(model),
+      R2 = 1 - as.numeric(logLik(model)) / as.numeric(logLik(nullModel)),
+      AIC = AIC(model)
+    )
+  })
+)
+
+kable(
+  modelStats,
+  digits = 4,
+  col.names = c("Model", "Sample Size", "R²", "AIC"),
+  caption = "Model Fit Statistics"
+)
+```
+
+From the table it can be seen that all the predictors had p-value less than alpha (.05) under the poisson fits, thus, there is evidence that the predictors are statistically unlikely to be zero. However, the low R's show that the predictors explain only a small proportion of the total variation in the respondent's Tympanometric width in each ear. In other words, they explain very little of the variation. For example, females have about 1.9% higher expected width and each additional child under 5 is associated with about 1.7% lower width.
+
+Citation: <https://www.rdocumentation.org/packages/knitr/versions/1.52/topics/kable> and <https://www.rdocumentation.org/packages/stats/versions/3.6.2/topics/update> and for part d: <https://www.rdocumentation.org/packages/emmeans/versions/2.0.4/topics/emmeans>
+
+```{r}
+#part d
+#install.packages("emmeans")
+library(emmeans)
+summary(model2L)
+coef(summary(model2L))["genderFemale", ]
+exp(coef(model2L)["genderFemale"])
+exp(confint(model2L)["genderFemale", ])
+
+emm <- emmeans(model2L, ~ gender, type = "response")
+print(emm)
+pairs(emm)
+pairs(regrid(emm))
+```
+
+GLM:
+
+Null hypothesis: Beta genderFemale = 0 Alternative hypothesis: Beta genderFemale != 0
+
+In other words: Null: IRR =1 Alternative: IRR != 1
+
+Null: males and females have the same predicted left-ear Tympanometric width, holding all other covariates constant Alternative: their predicted widths differ, holding all other covariates constant
+
+We reject the null hypothesis as the p-value (2.473393e-07) is less than alpha (0.05). There is statistically significant evidence to suggest that males and females differ in their predicted left-ear tympanometric width, holding all other variables constant. Additionally, the IRR is greater than 1 as it is between 1.0116 and 1.026, which is further evidence that the widths differ.
+
+Next, when looking emmeans, there are two tests. Test 1 compares left-ear widths compares predicted left-ear widths as a ratio and it has a p-value of \<.0001. The null hypothesis is that the ratio is 1 and so we reject the null hypothesis (pvalue is less than alpha), there is significant evidence to support that the ratio of left-ear widths between male and female (male/female) is not equal to one. Test 2 looks at the difference between left-ear width and its null hypothesis is that the difference is 0. The p-value is less than alpha so we reject the null hypothesis. There is evidence to support a difference in left-ear tympanometric width. From both of these tests, it can be seen that males are predicted to have lower widths (84.8 for males and 86.3 for females). Note that the ratio and difference tests give the same result because the model has no interaction.
+
+Lastly, these p-values assume the Poisson variance. However, the residual deviance (63,916 on 3,660 df) suggests overdispersion, so they could be overstated.
+
+Problem 2
+
+```{r}
+#part a
+#install.packages('RSQLite')
+#install.packages("microbenchmark")
+library(DBI)
+library(microbenchmark)
+sakila <- dbConnect(RSQLite::SQLite(), "sakila_master.db")
+dbListTables(sakila)
+#' query1R: finds number of customers in each store and the percentage that are active using SQL to get the dataframes and then R
+#'
+#' @returns a dataframe containing store id, number of customers, and active percentage of customers
+#' @export
+#' @param 
+#' @examples 
+query1R <- function() {
+  customers <- dbGetQuery(sakila, "SELECT STORE_ID, CUSTOMER_ID, ACTIVE FROM CUSTOMER")
+  customers$active <- as.numeric(customers$active)
+  newOutput <- aggregate(active ~ store_id, data = customers,
+                   FUN = function(x) c(n = length(x), pct_active = 100 * mean(x)))
+  newOutput <- data.frame(store_id   = newOutput$store_id,
+                    nCustomers = newOutput$active[, "n"],
+                    activePct  = newOutput$active[, "pct_active"])
+  newOutput
+}
+query1R()
+#' query1SQL: finds number of customers in each store and the percentage that are active using SQL
+#'
+#' @returns a dataframe containing store id, number of customers, and active percentage of customers
+#' @export
+#' @param 
+#' @examples
+query1SQL <- function() {
+  dbGetQuery(sakila, "SELECT store_id,
+           COUNT(*) AS nCustomers,
+           100.0 * AVG(active) AS activePercent
+    FROM customer
+    GROUP BY store_id
+  ")
+}
+query1SQL()
+microbenchmark(R = query1R(), SQL = query1SQL(), times = 100)
+```
+
+Store 1 has 326 customers with an active percentage of 97.546% and store 2 has 273 customers with an active percentage of 97.4359%. The R query had a median time of about 800 microseconds while the SQL had a median of about 200 microseconds. This is a large difference and it shows that the SQL query method is much faster.
+
+```{r}
+#' query2R: finds the unique staff members and their names and country using SQL to get data and then R
+#'
+#' @returns a dataframe containing staff id, staff first name, staff last name, and country they are from 
+#' @export
+#' @param 
+#' @examples
+query2R <- function() {
+  staff   <- dbGetQuery(sakila, "SELECT staff_id, first_name, last_name, address_id FROM staff")
+  address <- dbGetQuery(sakila, "SELECT address_id, city_id FROM address")
+  city    <- dbGetQuery(sakila, "SELECT city_id, country_id FROM city")
+  country <- dbGetQuery(sakila, "SELECT country_id, country FROM country")
+  output <- merge(staff, address, by = "address_id")
+  output <- merge(output, city, by = "city_id")
+  output <- merge(output, country, by = "country_id")
+  output[, c("staff_id", "first_name", "last_name", "country")]
+}
+#' query2SQL: finds the unique staff members and their names and country using SQL
+#'
+#' @returns a dataframe containing staff id, staff first name, staff last name, and country they are from 
+#' @export
+#' @param 
+#' @examples
+query2SQL <- function() {
+  dbGetQuery(sakila, "SELECT staff.staff_id, staff.first_name, staff.last_name, c.country
+    FROM staff
+    JOIN address a ON staff.address_id = a.address_id
+    JOIN city ON a.city_id = city.city_id
+    JOIN country c ON city.country_id = c.country_id
+  ")
+}
+query2R()
+query2SQL()
+microbenchmark(R = query2R(), SQL = query2SQL(), times = 100)
+```
+
+The median time for the R query is about 1300 microseconds while the SQL median time was about 150 microseconds and thus much faster than the R query.
+
+```{r}
+#' query3R: finds the name(s) of the film(s) which were rented for the highest dollar value using SQL to get the data and then R
+#'
+#' @returns a dataframe containing the name(s) if the film(s) and the amount(s) they were rented for
+#' @export
+#' @param 
+#' @examples
+query3R <- function() {
+  payment <- dbGetQuery(sakila, "SELECT rental_id, amount FROM payment")
+  rental <- dbGetQuery(sakila, "SELECT rental_id, inventory_id FROM rental")
+  inventory <- dbGetQuery(sakila, "SELECT inventory_id, film_id FROM inventory")
+  film <- dbGetQuery(sakila, "SELECT film_id, title FROM film")
+
+  output <- merge(payment, rental, by = "rental_id")
+  output <- merge(output, inventory, by = "inventory_id")
+  output <- merge(output, film, by = "film_id")
+  total <- aggregate(amount ~ film_id + title, data = output, FUN = sum)
+  total[total$amount == max(total$amount), c("title", "amount")]
+}
+#' query3SQL: finds the name(s) of the film(s) which were rented for the highest dollar value using SQL 
+#'
+#' @returns a dataframe containing the name(s) if the film(s) and the amount(s) they were rented for
+#' @export
+#' @param 
+#' @examples
+query3SQL <- function() {
+  dbGetQuery(sakila, " WITH filmtotals AS (
+      SELECT film.film_id, film.title, SUM(p.amount) AS amount
+      FROM payment p
+      JOIN rental ON p.rental_id = rental.rental_id
+      JOIN inventory i ON rental.inventory_id = i.inventory_id
+      JOIN film ON i.film_id = film.film_id
+      GROUP BY film.film_id, film.title
+    )
+    SELECT title, amount
+    FROM filmtotals
+    WHERE amount = (SELECT MAX(amount) FROM filmtotals)
+  ")
+}
+query3R()
+query3SQL()
+microbenchmark(R = query3R(), SQL = query3SQL(), times = 100)
+```
+
+Telegraph Voyage was rented for the highest value of \$231.73. The difference between the two queries was smaller. For the R query it was a median of about 38 milliseconds and for SQL it was about 24 milliseconds which was faster.
+
+Problem 3
+
+```{r}
+australia <- read.csv("au-500.csv")
+head(australia)
+#part a
+web <- tolower(trimws(australia$web))
+pct.com <- 100 * mean(grepl("\\.com/?$", web), na.rm = TRUE)
+print(pct.com)
+pct.com.au <- 100 * mean(grepl("\\.com\\.au$", web), na.rm = TRUE)
+print(pct.com.au)
+pct.net <- 100 * mean(grepl("\\.net/?$", web), na.rm = TRUE)
+print(pct.net)
+```
+
+0% of the websites are just .com whereas 100% of them are .com.au and 0% are .net.
+
+```{r}
+#part b
+domain <- tolower(sub(".*@", "", australia$email))
+domTable <- sort(table(domain), decreasing = TRUE)
+head(domTable)
+names(domTable)[domTable == max(domTable)]
+print(max(domTable))
+```
+
+The most common domain amongst the email addresses is hotmail.com. There was 114 of them.
+
+```{r}
+#part c
+companyName <- australia$company_name
+nonalpha <- grepl("[^A-Za-z,[:space:]]", companyName)
+mean(nonalpha)
+nonalphaNoamp <- grepl("[^A-Za-z,&[:space:]]", companyName)
+mean(nonalphaNoamp)
+```
+
+.09 of company names contain a non-alphabetic character and .008 of company names contain a non-alphabetic character excluding &.
+
+```{r}
+#part d
+#' cell: converts the phone numbers to cell numbers
+#'
+#' @returns a string representing a cell number 
+#' @export
+#' @param x is a string representing a landline number or cell number
+#' @examples cell(australia$phone1), cell(australia$phone2)
+cell <- function(x) {
+  digits <- gsub("\\D", "", x)
+  sub("^(\\d{4})(\\d{3})(\\d{3})$", "\\1-\\2-\\3", digits)
+}
+australia$phone1 <- cell(australia$phone1)
+australia$phone2 <- cell(australia$phone2)
+
+head(australia$phone1, 10)
+head(australia$phone2, 10)
+```
+
+```{r}
+#part e
+apts <- as.numeric(regmatches(australia$address, regexpr("\\d+$", australia$address)))
+summary(apts)
+apts <- apts[apts > 0]
+
+hist(log(apts), breaks = 20,
+     main = "Histogram of log(apartment number)")
+```
+
+```{r}
+#part f
+leadNumber <- as.integer(substr(as.character(apts), 1, 1))
+obsCounts <- table(factor(leadNumber, levels = 1:9))
+obsProp <- as.numeric(obsCounts) / length(leadNumber)
+benford <- log10(1 + 1 / (1:9))
+theDf <- data.frame(digit = 1:9, observed = round(obsProp, 3), benford = round(benford, 3))
+print(theDf)
+chisq.test(obsCounts, p = benford)
+```
+
+From the histogram, the data seems to have a wide spread for the apartment numbers. It is a bit bumpy and seems to have many peaks. Then when looking specifically at the first digits table, the leading 1's percentage is a lot lower than benfords. On the other hand, the percentage for 6,8 and 9 is higher than benfords. Finally, looking at the chi-square test, there is a p-value less than alpha, thus we reject the null hypothesis that the data follows Benford's distribution. However, when looking at the uniform spread of percentages for leading digits, it suggests that the numbers were generated and that the data is not real.
