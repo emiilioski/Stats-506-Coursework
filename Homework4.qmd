@@ -1,0 +1,155 @@
+---
+title: "Homework4"
+format: 
+  html:
+    embed-resources: true
+author: Emilia Ilioski
+editor: visual
+---
+
+This is the link to the repo: <https://github.com/emiilioski/Stats-506-Coursework.git>
+
+Problem 1
+
+```{r}
+#part a
+library(ggplot2)
+library(tidyverse)
+df <- readRDS("nzge.rds")
+head(df)
+df |> group_by(election_year, voting_type) |> summarise(vote_count = sum(votes, na.rm = TRUE)) |> arrange(desc(vote_count))
+```
+
+```{r}
+#part b
+df |> filter(election_year == 2014 & voting_type == 'Candidate') |> group_by(party) |> summarize(the_votes = sum(votes, na.rm = TRUE)) |> mutate(proportion_of_votes = 100 * the_votes / sum(the_votes)) |> arrange(desc(proportion_of_votes))
+```
+
+```{r}
+#part c
+df |> group_by(election_year, voting_type, party) |> summarize(num_votes = sum(votes, na.rm = TRUE)) |> group_by(election_year, voting_type) |> slice_max(num_votes, n = 1) |> ungroup() |> select(-num_votes) |> pivot_wider(names_from = voting_type, values_from = party) |> arrange(election_year)
+```
+
+Problem 2
+
+```{r}
+#part a
+tennis <- read.csv("atp_matches_2019.csv")
+head(tennis)
+tennis |> summarise(n_tournaments = n_distinct(tourney_id))
+```
+
+There were 128 tournaments in 2019
+
+```{r}
+#part b
+winning_players <- tennis |> filter(round == "F") |> group_by(winner_name) |> summarize(n = n()) |> filter(n > 1)
+print(winning_players)
+print(n_distinct(winning_players$winner_name))
+winning_players |> arrange(desc(n)) |> slice_max(n, n = 1) 
+```
+
+There were 12 players that won more than one tournament. The most winning players were Dominic Thiem and Novak Djokovic with 5 wins.
+
+```{r}
+#part c 
+#install.packages("infer")
+library(infer)
+aces <- tennis |> filter(!is.na(w_ace), !is.na(l_ace)) |>
+  mutate(the_diff = w_ace - l_ace) 
+aces |> 
+  summarise(n = n(), mean_winner = mean(w_ace),
+            mean_loser = mean(l_ace), mean_diff = mean(the_diff)) 
+aces |> t_test(response = the_diff, mu = 0)
+```
+
+Yes there is statistically significant evidence to support that winners have more aces than losers. We reject the null hypothesis that there is no difference between winner's aces and loser's aces as the p-value (3.06 e -34) is less than alpha (.05).
+
+```{r}
+#part d
+players <- bind_rows (
+  tennis |> transmute(player = winner_name, won = 1),
+  tennis |> transmute(player = loser_name, won = 0)
+)
+
+players |> group_by(player) |> summarize(matches = n(), win_rate = mean(won)) |> 
+  filter(matches >= 5) |> arrange(desc(win_rate))
+```
+
+The player with the highest win rate is Rafael Nadal with a win rate of .8696.
+
+Problem 3
+
+```{r}
+#part a
+#How many major and minor spikes in cases were there?
+covid <- read_csv("us-states.csv")
+head(covid)
+library(ggplot2)
+covid |> ggplot(aes(x = as.Date(date), y = cases_avg)) +
+  geom_point(color = "darkblue") +
+  geom_line(color = "lightblue") +
+   geom_hline(
+    yintercept = mean(covid$cases_avg, na.rm = TRUE),
+    color = "red",
+    linetype = "dashed") +
+   annotate(
+    "text",
+    x = max(as.Date(covid$date)),
+    y = mean(covid$cases_avg, na.rm = TRUE),
+    label = "Overall Avg",
+    color = "red",
+    hjust = 1) +
+  labs(title = "Average Covid Cases Over Time") +
+  xlab("Date") +
+  ylab("Average Number of Cases")
+```
+
+There was about two major spikes. One in the beginning of 2021 (average cases of about 45000) and one in the beginning of 2022 (average cases of 120000). There were about 5 minor spikes: Early 2020, July-Aug 2020, Aug-Sept 2021, July 2022, and Dec 2022. Spikes were considered as a jump above the overal average red line.
+
+```{r}
+#part b
+#For the states with the highest and lowest overall rates per population, what differences do you see in their trajectories over time?
+state_rates <- covid |> filter(state %in% c(state.name, "District of Columbia")) |>
+  group_by(state) |>
+  summarise(overall = mean(cases_avg_per_100k, na.rm = TRUE)) |>
+  arrange(desc(overall))
+
+chosen_states <- bind_rows(
+  state_rates |> slice_max(overall, n = 3, with_ties = FALSE) |> mutate(group = "Highest rate"),
+  state_rates |> slice_min(overall, n = 3, with_ties = FALSE) |> mutate(group = "Lowest rate")
+) |>
+  mutate(group = factor(group, levels = c("Highest rate", "Lowest rate")))
+print(chosen_states)
+covid |> inner_join(chosen_states, by = "state") |>
+  mutate(state = factor(state, levels = unique(state[order(group)]))) |>
+  ggplot(aes(x = as.Date(date), y = cases_avg_per_100k, color = group)) +
+  geom_line() +
+  facet_wrap(~state) +
+  labs(
+    title = "Covid Trajectories in the States with the Highest and Lowest Case Rates",
+    x = "Date",
+    y = "Cases on Average per 100k",
+    color = "Rate"
+  )
+```
+
+Overall, their trajectories look pretty similar as they have the spikes in the around the same times. For example they all have a spike at the beginning of 2021 and 2022, though they differ in the extremity of the spike. However, there are also differences to be observed. For example Rhode Island has the largest spike (2022) that is almost 200 more than Kentucky and Alaska's spike, and what's interesting is that Kentucky, Alaska, and Oregon have a mini spike right before the large spike of 2022 while Rhode Island does not. The lower rate trajectories had much more mild spikes and arguably were pretty stable (except the 2022 spike) as compared to the higher rates. An exception is Maine who's line is arguably pretty flat throughout, with the highest peak at 2022.
+
+```{r}
+#part c
+#Identify, to the best of your ability without a formal test, the first five states to experience Covid in a substantial way.
+first_months <- covid |> filter(str_starts(date, "2020-03") | str_starts(date, "2020-04"))
+five_states <- first_months |> group_by(state) |> summarise(num_cases = sum(cases_avg_per_100k)) |> arrange(desc(num_cases)) |> head(5)
+covid |> inner_join(five_states, by = "state") |> filter(str_starts(date, "2020-03") | str_starts(date, "2020-04")) |>
+  ggplot(aes(x = as.Date(date), y = cases_avg_per_100k, color = state)) +
+  geom_line() +
+  labs(
+    title = "First Five States to Experience Covid in a Substantial Way",
+    x = "Date",
+    y = "Average Cases per 100k",
+    color = "State"
+  )
+```
+
+The five states to experience covid in a substantial way were Connecticut, Massachusetts, New Jersey, New York, and Rhode Island. They were the ones with the most average cases per 100k starting from March (prior to that the average cases per 100k were about 0).
