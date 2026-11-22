@@ -1,0 +1,490 @@
+---
+title: "Homework5"
+format: 
+ html:
+    embed-resources: true
+execute: 
+  warning: false
+  message: false
+editor: visual
+author: Emilia Ilioski
+editor: visual
+---
+
+This is the link to the repo: <https://github.com/emiilioski/Stats-506-Coursework.git>
+
+Problem 1
+
+```{r}
+#' Wald Confidence Interval Class
+#' An S4 class representing a Wald confidence interval.
+#' Stores the confidence level and lower and upper bounds
+#' of the interval
+#'
+#' @slot level Numeric scalar specifying the confidence level,
+#'   that must be between 0 and 1.
+#' @slot lower Numeric scalar specifying the lower confidence
+#'   interval bound.
+#' @slot upper Numeric scalar specifying the upper confidence
+#'   interval bound.
+#'
+#' @return An S4 object of class `waldCI`.
+#' @examples
+#' ci <- waldCI(level = 0.95, mean = 10, se = 2)
+#'
+#' @export
+setClass("waldCI",
+         slots = c(level = "numeric",
+                   lower = "numeric",
+                   upper = "numeric"))
+
+#' Validate a Wald Confidence Interval
+#' Checks whether a `waldCI` object satisfies the
+#' validity conditions.
+#'
+#' @param object A `waldCI` object.
+#'
+#' @return `TRUE` if the object is valid. Otherwise, an error
+#'   describing the violated condition is produced
+#' @export
+
+setValidity("waldCI", function(object) {
+  if (length(object@level) != 1 || object@level <= 0 || object@level >= 1
+      || is.na(object@level)) {
+    stop("level must be between 0 and 1")
+  }
+  if (length(object@upper) != 1 || length(object@lower) != 1 || 
+      anyNA(c(object@lower, object@upper)) || 
+      !all(is.finite(c(object@lower, object@upper)))) {
+    stop("bounds must be finite numeric scalars")
+  }
+  else if (!(is.null(se)) && se < 0) {
+    stop("se must be greater than 0")
+  }
+  else if (object@lower > object@upper) {
+    stop("lower bound must be less than or equal to upper bound")
+  }
+  TRUE
+})
+
+#' Construct a Wald Confidence Interval
+#' Creates a `waldCI` object using either a mean and standard
+#' error or given lower and upper bounds.
+#'
+#'
+#' @param level Numeric scalar specifying the confidence level,
+#'   between 0 and 1.
+#' @param mean Numeric scalar specifying the estimated mean.
+#' @param se Numeric scalar specifying the standard error.
+#' @param lower Numeric scalar specifying the lower confidence
+#'   interval bound.
+#' @param upper Numeric scalar specifying the upper confidence
+#'   interval bound.
+#'
+#' @return An S4 object of class `waldCI`.
+#' @examples
+#' ci1 <- waldCI(level = 0.95, mean = 10, se = 2)
+#' ci2 <- waldCI(level = 0.95, lower = 6, upper = 14)
+#'
+#' @export
+waldCI <- function(level, mean = NULL, se = NULL, lower = NULL, upper = NULL) {
+  if (!(is.null(se)) && se < 0) {
+    stop("se must be greater than 0")
+  }
+  if (is.null(mean) && is.null(se) && is.null(lower) && is.null(upper)) {
+    stop("must provide values")
+  }
+  if (!is.numeric(level) || length(level) != 1 || level <= 0 || level >= 1)
+    stop("level must be a single number in (0, 1)")
+  if (!is.null(mean) && !is.null(se)) {
+    z <- qnorm(1 - (1 - level) / 2)
+    lower <- mean - z * se
+    upper <- mean + z * se
+  }
+  new("waldCI", level = level, lower = lower, upper = upper)
+}
+#' Display a Wald Confidence Interval
+#' Prints the confidence level and interval bounds of a
+#' `waldCI` object.
+#'
+#' @param object A `waldCI` object.
+#' @return Invisibly returns `NULL`.
+#' @examples
+#' ci <- waldCI(0.95, mean = 10, se = 2)
+#' show(ci)
+#'
+#' @export
+setMethod("show", "waldCI", function(object) {
+  cat("Confidence level:", object@level, "\n")
+  cat("Confidence Interval\n")
+  cat("(", object@lower, ",", object@upper, ")")
+})
+#accessors
+#' Accessors for waldCI Objects
+#'
+#' @param object A waldCI object.
+#' @return The requested component of the confidence interval.
+#' @rdname waldCI-accessors
+#' @export
+#' 
+setGeneric("lb", function(object) standardGeneric("lb"))
+#' @rdname waldCI-accessors
+#' @export
+setGeneric("ub", function(object) standardGeneric("ub"))
+#' @rdname waldCI-accessors
+#' @export
+setGeneric("sterr", function(object) standardGeneric("sterr"))
+#' @rdname waldCI-accessors
+#' @export
+setGeneric("level", function(object) standardGeneric("level"))
+#' @rdname waldCI-accessors
+#' @export
+setMethod("lb", "waldCI", function(object) object@lower)
+#' @rdname waldCI-accessors
+#' @export
+setMethod("ub", "waldCI", function(object) object@upper)
+#' @rdname waldCI-accessors
+#' @export
+setMethod("mean", "waldCI", function(x, ...) {(x@lower + x@upper) / 2})
+#' @rdname waldCI-accessors
+#' @export
+setMethod("sterr", "waldCI", function(object) {
+  z <- qnorm(1 - (1 - object@level) / 2)
+  (object@upper - object@lower) / (2 * z)})
+#' @rdname waldCI-accessors
+#' @export
+setMethod("level", "waldCI", function(object) object@level)
+```
+
+```{r}
+#setters
+#' Replacement methods for waldCI Objects
+#'
+#' @param object A waldCI object.
+#' @param value The new value to assign.
+#' @return An updated waldCI object.
+#' @rdname waldCI-replacement
+#' @export
+setGeneric("lb<-", function(object, value) standardGeneric("lb<-"))
+#' @rdname waldCI-replacement
+#' @export
+setGeneric("ub<-", function(object, value) standardGeneric("ub<-"))
+#' @rdname waldCI-replacement
+#' @export
+setGeneric("mean<-", function(object, value) standardGeneric("mean<-"))
+#' @rdname waldCI-replacement
+#' @export
+setGeneric("sterr<-", function(object, value) standardGeneric("sterr<-"))
+#' @rdname waldCI-replacement
+#' @export
+setGeneric("level<-", function(object, value) standardGeneric("level<-"))
+#' @rdname waldCI-replacement
+#' @export
+setMethod("lb<-", "waldCI", function(object, value) {
+  object@lower <- value
+  validObject(object)
+  object})
+#' @rdname waldCI-replacement
+#' @export
+setMethod("ub<-", "waldCI", function(object, value) {
+  object@upper <- value
+  validObject(object)
+  object})
+#' @rdname waldCI-replacement
+#' @export
+setMethod("mean<-", "waldCI", function(object, value) {
+  difference <- value - mean(object)
+  object@lower <- object@lower + difference
+  object@upper <- object@upper + difference
+  validObject(object)
+  object})
+#' @rdname waldCI-replacement
+#' @export
+setMethod("sterr<-", "waldCI", function(object, value) {
+  m <- mean(object)
+  z <- qnorm(1 - (1 - level(object)) / 2)
+  object@lower <- m - z * value
+  object@upper <- m + z * value
+  validObject(object)
+  object})
+#' @rdname waldCI-replacement
+#' @export
+setMethod("level<-", "waldCI", function(object, value) {
+  m <- mean(object)
+  se <- sterr(object)
+  z <- qnorm(1 - (1 - value) / 2)
+  object@level <- value
+  object@lower <- m - z * se
+  object@upper <- m + z * se
+  validObject(object)
+  object})
+#contains
+#' Check whether a value is within a Confidence Interval
+#' Determines whether a numeric value falls within the bounds
+#' of the confidence interval
+#'
+#' @param object A `waldCI` object.
+#' @param value Numeric value to check.
+#'
+#' @return Logical value indicating whether `value` is within
+#'   the confidence interval.
+#' @examples
+#' ci <- waldCI(0.95, lower = 5, upper = 15)
+#' contains(ci, 10)
+#' @export
+setGeneric("contains", function(object, value) standardGeneric("contains"))
+#' @rdname contains
+#' @export
+setMethod("contains", "waldCI", function(object, value) {
+  value >= lb(object) & value <= ub(object)})
+#' Check Whether Two Confidence Intervals Overlap
+#' Determines whether two Wald confidence intervals have
+#' at least one point in common
+#'
+#' @param x A `waldCI` object.
+#' @param y Another `waldCI` object.
+#' @return Logical value indicating whether the intervals overlap.
+#'
+#' @examples
+#' ci1 <- waldCI(0.95, lower = 1, upper = 5)
+#' ci2 <- waldCI(0.95, lower = 4, upper = 8)
+#' overlap(ci1, ci2)
+#' @export
+setGeneric("overlap",function(x, y) standardGeneric("overlap"))
+#' @rdname overlap
+#' @export
+setMethod("overlap", signature(x = "waldCI", y = "waldCI"), function(x, y) {
+  max(lb(x), lb(y)) <= min(ub(x), ub(y))})
+#' Converts a `waldCI` object into a numeric vector containing
+#' its lower and upper bounds.
+#' @param x A `waldCI` object.
+#' @param ... Additional arguments
+#'
+#' @return A numeric vector of length two containing the
+#'   lower and upper confidence interval bounds, respectively.
+#' @examples
+#' ci <- waldCI(0.95, lower = 5, upper = 15)
+#' as.numeric(ci)
+#' @export
+setGeneric("as.numeric")
+#' @rdname as.numeric-waldCI
+#' @export
+setMethod("as.numeric","waldCI", function(x, ...) {c(lb(x), ub(x))})
+#' Transform a Wald Confidence Interval
+#' Applies a transformation function to both endpoints of a
+#' Wald confidence interval. The transformed bounds are reordered
+#' to make sure that the lower bound is <= to the
+#' upper bound
+#'
+#' A warning is issued if the function is not monotonic
+#' @param f A function to apply to the confidence interval bounds.
+#' @param object A `waldCI` object to transform
+#'
+#' @return A `waldCI` object containing the transformed interval
+#'   bounds and the original confidence level.
+#' @examples
+#' ci <- waldCI(0.95, lower = 2, upper = 4)
+#' transformCI(ci, log)
+#' transformCI(ci, function(x) x^2)
+#'
+#' @export
+transformCI <- function(object, f) {
+  warning("Only monotonic functions produce meaningful transformed confidence intervals.")
+  new_lb <- f(lb(object))
+  new_ub <- f(ub(object))
+  waldCI( 
+    level = level(object),
+    lower = min(new_lb, new_ub),
+    upper = max(new_lb, new_ub))}
+```
+
+```{r}
+#part b
+ci1 <- waldCI(.95, lower = 17.2, upper = 24.7)
+ci2 <- waldCI(.99, mean = 13, se = 2.5)
+ci3 <- waldCI(.75, lower = 27.43, upper = 39.22)
+ci1
+ci2
+ci3
+as.numeric(ci1)
+as.numeric(ci2)
+as.numeric(ci3)
+lb(ci2)
+ub(ci2)
+mean(ci1)
+sterr(ci3)
+level(ci2)
+lb(ci2) <- 10.5
+mean(ci3) <- 34
+level(ci3) <- .8
+contains(ci1, 17)
+contains(ci3, 44)
+overlap(ci1, ci2)
+eci1 <- transformCI(ci1, sqrt)
+eci1
+mean(transformCI(ci2, log))
+```
+
+```{r}
+# part c
+negSE <- waldCI(.99, mean = 13, se = -2.5)
+lbLarger <- waldCI(.75, lower = 12 , upper = 10)
+infBounds <- waldCI(.75, lower = -Inf , upper = Inf) 
+#using a setter incorrectly 
+sterr(ci1) <- -1
+```
+
+Problem 2
+
+```{r}
+#part a
+#install.packages("data.table")
+library(data.table)
+library(stringr)
+tennis <- fread("atp_matches_2019.csv")
+#head(tennis)
+uniqueN(tennis$tourney_id) 
+#davis cup tournament is split up 
+tourneys <- unique(
+  tennis[, .(tourney_name = str_replace(
+    tourney_name, "Davis.*", "Davis Cup"))])
+nrow(tourneys)
+```
+
+There were 69 unique tournaments
+
+```{r}
+#part b
+winning_players <- tennis[order(tourney_name, -match_num), .SD[1], by = tourney_name][,.(wins = .N), by = winner_name][wins > 1][order(-wins)]
+nrow(winning_players)
+winning_players[1:2] 
+```
+
+17 players won multiple tournaments.
+
+Rafael Nadal won the most, at 9 tournaments
+
+```{r}
+#part c
+tennis[, {win_more <- w_ace > l_ace
+  prop.test(x = sum(win_more, na.rm = TRUE),
+            n = sum(!is.na(win_more)),p = 0.5)}]
+```
+
+We reject the null hypothesis that there is no difference between the winner's aces and loser's aces as the p-value (4.952e -14) is less than alpha (.05). There is statistically significant evidence to support that winners have more aces than losers.
+
+```{r}
+# part d
+players <- rbind(
+  tennis[,.(player = winner_name, winner = TRUE)],
+  tennis[, .(player = loser_name, winner = FALSE)]
+)[,.(matches = .N, winrate = mean(winner)), by = player][matches > 5
+        ][order(-winrate)][1:2]
+players
+```
+
+One player has the highest win-rate and it is Rafael Nadal with a win rate of .869565
+
+Problem 3
+
+```{r}
+#install.packages("plotly")
+library(plotly)
+covid <- fread("us-states.csv")
+major_cutoff <- 0.25 * max(covid$cases_avg)
+overall_avg <- mean(covid$cases_avg, na.rm = TRUE)
+plot_ly(data = covid, x = ~date, y = ~cases_avg, type = "scatter", mode = "lines") |>
+  add_lines(
+    x = ~as.Date(date),
+    y = ~rep(overall_avg, nrow(covid)),
+    line = list(color = "red", dash = "dash"),
+    name = "Overall Average"
+  ) |>
+  add_lines(
+    x = ~as.Date(date),
+    y = ~rep(major_cutoff, nrow(covid)),
+    line = list(color = "darkred", dash = "dash"),
+    name = "Major Spike Cutoff"
+  ) |> 
+  layout(yaxis = list(title = "Daily Cases"),
+         xaxis = list(title = "Date"))
+```
+
+There were about two major spikes. The first one was near the end of 2020/beginning of 2021 and the other was in the beginning of 2022. Major spikes were considered if it reached at least 25% of the highest peak number of cases. There were about 4 minor spikes: in mid 2020, in Aug-Sept 2021, around July 2022 and the start of 2023.\
+
+```{r}
+#part b
+library(dplyr)
+state_rates <- covid |>
+  filter(state %in% state.name) |>
+  group_by(state) |>
+  summarise(overall = mean(cases_avg_per_100k, na.rm = TRUE)) |>
+  arrange(desc(overall))
+
+chosen_states <- bind_rows(
+  state_rates |> slice_max(overall, n = 3, with_ties = FALSE) |> 
+    mutate(group = "Highest rate"),
+  state_rates |> slice_min(overall, n = 3, with_ties = FALSE) |> 
+    mutate(group = "Lowest rate")) |>
+  mutate(group = factor(group, levels = c("Highest rate", "Lowest rate")))
+
+plot_data <- covid |>
+  inner_join(chosen_states, by = "state") |>
+  mutate(state = factor(state, levels = unique(state[order(group)])))
+
+plots <- lapply(levels(plot_data$state), function(s) {
+  state_data <- plot_data |> filter(state == s)
+  plot_ly(
+    data = state_data,
+    x = ~as.Date(date),y = ~cases_avg_per_100k,
+    type = "scatter", mode = "lines", name = s,
+    line = list(
+      color = ifelse(state_data$group[1] == "Highest rate", "darkred", "darkblue")
+    )) |>
+    layout(
+      title = s,
+      xaxis = list(title = "Date"),
+      yaxis = list(title = "Cases per 100k"))})
+subplot(
+  plots,
+  nrows = 2,
+  shareX = TRUE,
+  titleX = TRUE,
+  titleY = TRUE
+) |>
+  layout(
+    title = "Covid in States with the Highest and Lowest Case Rates")
+
+```
+
+Overall, their trajectories look pretty similar as they have the spikes in the around the same times. For example they all have a spike at the beginning of 2021 and 2022, though they differ in the extremity of the spike. However, there are also differences to be observed. For example Rhode Island has the largest spike (2022) that is almost 200 more than Kentucky and Alaska’s spike, and what’s interesting is that Kentucky, Alaska, and Oregon have a mini spike right before the large spike of 2022 while Rhode Island does not. The lower rate trajectories had much more mild spikes and arguably were pretty stable (except the 2022 spike) as compared to the higher rates. An exception is Maine who’s line is arguably pretty flat throughout, with the highest peak at 2022.
+
+```{r}
+#part c
+threshold <- 1
+five_states <- covid |>
+  filter(state %in% state.name,
+         cases_avg_per_100k >= threshold) |>
+  group_by(state) |>
+  slice_min(date, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  arrange(date) |>
+  select(state, first_date = date) |>
+  slice_head(n = 5)
+print(five_states)
+
+plot_data <- covid |>
+  inner_join(five_states, by = "state") |>
+  filter(str_starts(date, "2020-03") | str_starts(date, "2020-04"))
+
+plot_ly(
+  data = plot_data, x = ~as.Date(date), y = ~cases_avg_per_100k,
+  color = ~state, type = "scatter", mode = "lines") |>
+  layout(
+    title = "First Five States to Experience Covid in a Substantial Way",
+    xaxis = list(title = "Date"),
+    yaxis = list(title = "Average Cases per 100k"),
+    legend = list(title = list(text = "State")))
+```
+
+The five states to experience covid in a substantial way (have 1 average case per 100k) were Louisiana, Michigan, New Jersey, New York, and Washington. These states were the first to average at least 1 case per 100k which looked to have happened around mid-March (prior to that the average cases per 100k were about 0 (less than 1). The first to reach this threshold was Washington (3/15/20) and the last was Michigan (3/21/20).
