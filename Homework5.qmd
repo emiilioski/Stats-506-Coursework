@@ -8,7 +8,6 @@ execute:
   message: false
 editor: visual
 author: Emilia Ilioski
-editor: visual
 ---
 
 This is the link to the repo: <https://github.com/emiilioski/Stats-506-Coursework.git>
@@ -38,35 +37,6 @@ setClass("waldCI",
                    lower = "numeric",
                    upper = "numeric"))
 
-#' Validate a Wald Confidence Interval
-#' Checks whether a `waldCI` object satisfies the
-#' validity conditions.
-#'
-#' @param object A `waldCI` object.
-#'
-#' @return `TRUE` if the object is valid. Otherwise, an error
-#'   describing the violated condition is produced
-#' @export
-
-setValidity("waldCI", function(object) {
-  if (length(object@level) != 1 || object@level <= 0 || object@level >= 1
-      || is.na(object@level)) {
-    stop("level must be between 0 and 1")
-  }
-  if (length(object@upper) != 1 || length(object@lower) != 1 || 
-      anyNA(c(object@lower, object@upper)) || 
-      !all(is.finite(c(object@lower, object@upper)))) {
-    stop("bounds must be finite numeric scalars")
-  }
-  else if (!(is.null(se)) && se < 0) {
-    stop("se must be greater than 0")
-  }
-  else if (object@lower > object@upper) {
-    stop("lower bound must be less than or equal to upper bound")
-  }
-  TRUE
-})
-
 #' Construct a Wald Confidence Interval
 #' Creates a `waldCI` object using either a mean and standard
 #' error or given lower and upper bounds.
@@ -88,21 +58,55 @@ setValidity("waldCI", function(object) {
 #'
 #' @export
 waldCI <- function(level, mean = NULL, se = NULL, lower = NULL, upper = NULL) {
-  if (!(is.null(se)) && se < 0) {
-    stop("se must be greater than 0")
+  if (!is.numeric(level) || length(level) != 1 || level <= 0 || 
+      level >= 1 || is.na(level))
+    stop("level must be a single number in (0, 1)")
+  has_mean_se <- !is.null(mean) && !is.null(se)
+  has_bounds <- !is.null(lower) && !is.null(upper)
+  if (has_mean_se == has_bounds) {
+    stop("provide either both mean and se, or both lower and upper ")
   }
   if (is.null(mean) && is.null(se) && is.null(lower) && is.null(upper)) {
     stop("must provide values")
   }
-  if (!is.numeric(level) || length(level) != 1 || level <= 0 || level >= 1)
-    stop("level must be a single number in (0, 1)")
-  if (!is.null(mean) && !is.null(se)) {
+  if (has_mean_se) {
+    if (!is.numeric(se) || length(se) != 1 || is.na(se) || se < 0
+        || !is.numeric(mean)) {
+      stop("se must be a single non-negative number")
+    }
     z <- qnorm(1 - (1 - level) / 2)
     lower <- mean - z * se
     upper <- mean + z * se
   }
   new("waldCI", level = level, lower = lower, upper = upper)
 }
+
+#' Validate a Wald Confidence Interval
+#' Checks whether a `waldCI` object satisfies the
+#' validity conditions.
+#'
+#' @param object A `waldCI` object.
+#'
+#' @return `TRUE` if the object is valid. Otherwise, an error
+#'   describing the violated condition is produced
+#' @export
+
+setValidity("waldCI", function(object) {
+  if (length(object@level) != 1 || object@level <= 0 || object@level >= 1
+      || is.na(object@level)) {
+    stop("level must be between 0 and 1")
+  }
+  if (length(object@upper) != 1 || length(object@lower) != 1 || 
+      anyNA(c(object@lower, object@upper)) || 
+      !all(is.finite(c(object@lower, object@upper)))) {
+    stop("bounds must be finite numeric scalars")
+  }
+  else if (object@lower > object@upper) {
+    stop("lower bound must be less than or equal to upper bound")
+  }
+  TRUE
+})
+
 #' Display a Wald Confidence Interval
 #' Prints the confidence level and interval bounds of a
 #' `waldCI` object.
@@ -201,6 +205,10 @@ setMethod("mean<-", "waldCI", function(object, value) {
 #' @rdname waldCI-replacement
 #' @export
 setMethod("sterr<-", "waldCI", function(object, value) {
+  if (!is.numeric(value) || length(value) != 1 || is.na(value) ||
+      value < 0) {
+    stop("sterr must be a single non-negative number")
+  }
   m <- mean(object)
   z <- qnorm(1 - (1 - level(object)) / 2)
   object@lower <- m - z * value
@@ -327,11 +335,22 @@ mean(transformCI(ci2, log))
 
 ```{r}
 # part c
-negSE <- waldCI(.99, mean = 13, se = -2.5)
-lbLarger <- waldCI(.75, lower = 12 , upper = 10)
-infBounds <- waldCI(.75, lower = -Inf , upper = Inf) 
-#using a setter incorrectly 
-sterr(ci1) <- -1
+expect_error_msg <- function(expr) {
+  tryCatch(
+    {
+      expr
+      cat("No error raised - validator failed!\n")
+    },
+    error = function(e) cat("Error:", conditionMessage(e), "\n")
+  )
+}
+
+expect_error_msg(waldCI(.99, mean = 13, se = -2.5))
+expect_error_msg(waldCI(.75, lower = 12, upper = 10))
+expect_error_msg(waldCI(.75, lower = -Inf, upper = Inf))
+expect_error_msg(sterr(ci1) <- -1)
+expect_error_msg(lb(ci1) <- 100)
+expect_error_msg(level(ci1) <- 1.5)
 ```
 
 Problem 2
@@ -406,7 +425,9 @@ plot_ly(data = covid, x = ~date, y = ~cases_avg, type = "scatter", mode = "lines
     line = list(color = "darkred", dash = "dash"),
     name = "Major Spike Cutoff"
   ) |> 
-  layout(yaxis = list(title = "Daily Cases"),
+  layout(
+    title = "Covid Cases Over Time",
+    yaxis = list(title = "Daily Cases"),
          xaxis = list(title = "Date"))
 ```
 
@@ -449,6 +470,7 @@ subplot(
   plots,
   nrows = 2,
   shareX = TRUE,
+  shareY = TRUE,
   titleX = TRUE,
   titleY = TRUE
 ) |>
