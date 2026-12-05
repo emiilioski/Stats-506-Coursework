@@ -1,0 +1,509 @@
+---
+title: "Homework6"
+format: 
+  html:
+    embed-resources: true
+execute: 
+  warning: false
+  message: false
+author: Emilia Ilioski
+editor: visual
+---
+
+This is the link to the repo: <https://github.com/emiilioski/Stats-506-Coursework.git>
+
+Problem 1
+
+```{r}
+#part a
+#install.packages("Rcpp")
+library(Rcpp)
+#' C++ C_skewness Function 
+#' A function that calculates sample skewness of a vector in C++
+#' @param v is a vector 
+#' @return the sample skewness (numeric) of a vector 
+#' @examples
+#' skew <- C_skewness(vect1)
+#'
+#' @export
+sourceCpp(code = "
+#include <Rcpp.h>
+#include <cmath>
+using namespace Rcpp;
+// [[Rcpp::export]]
+double C_skewness(NumericVector v) {
+  double sum = 0;
+  for (int i = 0; i < v.length(); ++i){
+     sum += v[i];
+  }
+  double mean = sum/v.length();
+  double sum2 = 0;
+  double sum3 = 0;
+  for (int i = 0; i < v.length(); ++i){
+    double d = v[i] - mean; 
+    sum2 += d*d; 
+    sum3 += d*d*d;
+  }
+  double numerator = sum3/v.length();
+  double denom = std::pow((sum2/v.length()), 3.0/2.0);
+  double ans = numerator/denom;
+  return ans;
+}")
+```
+
+```{r}
+#part b
+#' R R_skewness Function 
+#' A function that calculates sample skewness of a vector in base R
+#' @param v is a vector 
+#' @return the sample skewness (numeric) of a vector 
+#' @examples
+#' skew <- R_skewness(vect1)
+#'
+#' @export
+R_skewness <- function(v) {
+  mean_v <- mean(v)
+  moment2 <- mean((v - mean_v)^2)
+  moment3 <- mean((v - mean_v)^3)
+  moment3 / (moment2^(3/2))
+}
+```
+
+```{r}
+#part c
+set.seed(506)
+v <- rnorm(1000,0,1)
+print(all.equal(C_skewness(v), R_skewness(v)))
+```
+
+```{r}
+#part d
+#install.packages("microbenchmark")
+library(microbenchmark)
+sizes <- c(100, 1000,10000,100000, 1000000)
+results <- data.frame()
+for (n in sizes) {
+  set.seed(506)
+  vec <- rnorm(n)
+  timing <- microbenchmark(
+    C_skewness(vec),
+    R_skewness(vec),
+    times = 100,
+    unit = "us")
+  summarized <- summary(timing)
+  results <- rbind(results, data.frame(n = n,
+                                       Method = c("C++", "R"),
+                                       Median_Time = summarized$median))
+}
+print(results)
+```
+
+Part e
+
+Rcpp is consistently slower than C++. As vector length increases, the gap between their times gets worse. Thus base R does not improve computational performance in this example and base R's performance gets worse as vector length increases. For smaller vector length's, base R performs similarly to C++, but still not faster.
+
+Problem 2
+
+```{r}
+#part a
+library(parallel)
+source("Stats-506-Coursework/WaldCI Constructor.R")
+#' Bootstrap Wald Confidence Interval Class
+#' An S4 class representing a bootstrap confidence interval.
+#' It extends the waldCI class and stores the original
+#' data, function , number of bootstrap repetitions and estimates,
+#' and computation method
+#'
+#' @slot data A data frame containing the original observations
+#' @slot fun A function used to calculate the statistic of interest
+#' @slot reps The number of bootstrap repetitions
+#' @slot boot_estimates A numeric vector of bootstrap estimates.
+#' @slot compute A character string specifying the computation
+#'   method, either "serial" or "parallel"
+setClass(
+  "bootstrapWaldCI",
+  contains = "waldCI",
+  slots = c(
+    data = "ANY",
+    fun = "function",
+    reps = "numeric",
+    boot_estimates = "numeric",
+    compute = "character"))
+
+#' Run Bootstrap Simulations
+#' Generates bootstrap estimates by repeatedly sampling observations
+#' with replacement and applying a user-supplied function to each
+#' bootstrap sample
+#'
+#' @param fun A function that accepts a data frame and returns one
+#'   finite numeric value.
+#' @param data A data frame containing the original observations
+#' @param reps A positive integer specifying the number of bootstrap
+#'   repetitions
+#' @param compute A character string specifying the computation
+#'   method. Must be either "serial" or "parallel"
+#'
+#' @return A numeric vector containing the bootstrap estimates.
+.runBootstrap <- function(fun, data, reps, compute) {
+  n <- nrow(data)
+  one_boot <- function(i) {
+    index <- sample.int(n, size = n, replace = TRUE)
+    sample_data <- data[index, , drop = FALSE]
+    result <- fun(sample_data)
+    
+    if (!is.numeric(result) || length(result) != 1 ||
+        !is.finite(result)) {
+      stop("The supplied function must return one finite numeric value")
+    }
+    result
+  }
+  
+  if (compute == "serial") {
+    estimates <- unlist(
+      lapply(seq_len(reps), one_boot)
+    )
+  }
+  
+  if (compute == "parallel") {
+    cl <- makeCluster(
+      min(reps, max(1, detectCores() - 1))
+    )
+    on.exit(stopCluster(cl))
+    estimates <- unlist(
+      parLapply(
+        cl,
+        seq_len(reps),
+        one_boot))
+  }
+  estimates
+}
+
+#' Construct a Bootstrap Confidence Interval
+#' Creates an object of class bootstrapWaldCI by generating
+#' bootstrap estimates and calculating a percentile confidence
+#' interval from their empirical distribution
+#'
+#' @param fun A function that accepts a data frame and returns one
+#'   finite numeric statistic.
+#' @param data A data frame containing the original observations
+#' @param reps A positive integer specifying the number of bootstrap
+#'   repetitions. Defaults to 100
+#' @param level A numeric value between 0 and 1 specifying the
+#'   confidence level. Defaults to 0.95
+#' @param compute A character string specifying the computation
+#'   method. Must be either "serial" (default) or "parallel"
+#'
+#' @return An object of class bootstrapWaldCI containing
+#'   the confidence interval bounds and bootstrap estimates
+
+makeBootstrapCI <- function(fun, data, reps = 100,
+                            level = 0.95,
+                            compute = "serial") {
+  if (!is.function(fun)) {
+    stop("fun must be a function")
+  }
+  
+  if (!is.data.frame(data) || nrow(data) < 2) {
+    stop("data must be a data frame with at least two rows")
+  }
+  
+  if (!is.numeric(reps) || length(reps) != 1 ||
+      is.na(reps) || !is.finite(reps) ||
+      reps < 1 || reps != as.integer(reps)) {
+    stop("reps must be a positive integer")
+  }
+  
+  if (!is.numeric(level) || length(level) != 1 ||
+      is.na(level) || level <= 0 || level >= 1) {
+    stop("level must be between 0 and 1")
+  }
+  compute <- match.arg(compute, c("serial", "parallel"))
+  estimates <- .runBootstrap(
+    fun = fun,
+    data = data,
+    reps = reps,
+    compute = compute
+  )
+  bounds <- quantile(
+    estimates,
+    probs = c((1 - level) / 2, 1 - (1 - level) / 2),
+    names = FALSE
+  )
+  new(
+    "bootstrapWaldCI",
+    level = level,
+    lower = bounds[1],
+    upper = bounds[2],
+    data = data,
+    fun = fun,
+    reps = as.integer(reps),
+    boot_estimates = estimates,
+    compute = compute)
+}
+
+#' Recompute a Bootstrap Confidence Interval
+#' Repeats the bootstrap procedure using the original function,
+#' data, number of repetitions, confidence level, and computation
+#' method stored in an existing bootstrapWaldCI object
+#'
+#' @param object An object of class bootstrapWaldCI
+#' @return A new object of class bootstrapWaldCI containing
+#'   newly generated bootstrap estimates and an updated confidence
+#'   interval
+setGeneric(
+  "rebootstrap",
+  function(object) standardGeneric("rebootstrap"))
+
+setMethod(
+  "rebootstrap",
+  "bootstrapWaldCI",
+  function(object) {
+    makeBootstrapCI(
+      fun = object@fun,
+      data = object@data,
+      reps = object@reps,
+      level = object@level,
+      compute = object@compute)}
+)
+
+```
+
+```{r}
+#part b
+library(ggplot2)
+ci1 <- makeBootstrapCI(function(x) mean(x$y), diamonds,
+                       reps = 1000)
+ci1
+rebootstrap(ci1)
+
+ci1_serial_time <- system.time({
+  ci1 <- makeBootstrapCI(
+    function(x) mean(x$y),
+    diamonds,
+    reps = 1000,
+    compute = "serial"
+  )
+})
+
+ci1_parallel_time <- system.time({
+  ci1_parallel <- makeBootstrapCI(
+    function(x) mean(x$y),
+    diamonds,
+    reps = 1000,
+    compute = "parallel"
+  )
+})
+print("serial time")
+ci1_serial_time
+print("parallel time")
+ci1_parallel_time
+data.frame(
+  Method = c("Serial", "Parallel"),
+  Elapsed_Time = c(
+    ci1_serial_time["elapsed"],
+    ci1_parallel_time["elapsed"]))
+```
+
+It can be seen that overall serial time takes about 1/3 of the total elapsed time that parallel time does. However, parallel time takes less time for user (CPU time on code) and system (CPU time on operating system's kernel) as compared to serial. Noteably, for parallel time, the elapsed time is much larger than user + system which signifies that it was probably waiting on external factors (most likely due to the size of the diamonds dataset or starting the socket cluster)
+
+```{r}
+#part c
+#' Model Fit for disp 
+#' A function that takes in data from mtcars and fits a model 
+#'
+#' @return the coefficient associated with disp 
+#' @param data the dataset 
+#' @examples
+#' dispCoef(mtcars)
+#'
+#' @export
+dispCoef <- function(data) {
+  model <- lm(mpg ~ cyl + disp + wt, data = data)
+  coef(model)["disp"]
+}
+ci2 <- makeBootstrapCI(dispCoef, mtcars, reps = 1000)
+ci2
+rebootstrap(ci2)
+ci2_serial_time <- system.time({
+  ci2 <- makeBootstrapCI(
+    dispCoef,
+    mtcars,
+    reps = 1000,
+    compute = "serial"
+  )
+})
+
+print(ci2_serial_time)
+ci2_parallel_time <- system.time({
+  ci2_parallel <- makeBootstrapCI(
+    dispCoef,
+    mtcars,
+    reps = 1000,
+    compute = "parallel"
+  )
+})
+
+data.frame(
+  Method = c("Serial", "Parallel"),
+  Elapsed_Time = c(
+    ci2_serial_time["elapsed"],
+    ci2_parallel_time["elapsed"]
+  )
+)
+print("parallel")
+ci2_parallel
+rebootstrap(ci2_parallel)
+print(ci2_parallel_time)
+```
+
+It can be seen that overall serial time takes less total elapsed time than that parallel time does. Serial also takes less system (CPU time on operating system's kernel) as compared to parallel. However, parallel time takes less time for user (CPU time on code) as compared to serial. Notably, for parallel time, the elapsed time is much larger than user + system which signifies that it was probably waiting on external factors
+
+Problem 3
+
+```{r}
+#part a
+library(tidyverse)
+library(ggplot2)
+#install.packages("lme4")
+library(lme4)
+library(dplyr)
+source("Stats-506-Coursework/ps06q3.R")
+head(df)
+predictors <- c("prior_gpa", "forum_posts", "quiz_attempts")
+model_formula <- completed_course ~ prior_gpa_scaled + forum_posts_scaled +
+  quiz_attempts_scaled + (1 | device_type)
+total_time_1 <- system.time({
+  df_scaled <- df |>
+    group_by(country) |>
+    mutate(
+      across(
+        all_of(predictors),
+        ~ as.numeric(scale(.x)),
+        .names = "{.col}_scaled")) |>
+    ungroup()
+  
+  countries <- unique(df_scaled$country)
+  models <- list()
+  model_times <- numeric(length(countries))
+  names(model_times) <- countries
+  for (ctry in countries) {
+    country_data <- df_scaled |> filter(country == ctry)
+    timing <- system.time({
+      models[[as.character(ctry)]] <- glmer(
+        model_formula,
+        data = country_data,
+        family = binomial(link = "logit"))
+    })
+    model_times[as.character(ctry)] <- timing["elapsed"]
+  }
+})
+print(total_time_1)
+timing_table <- data.frame(
+  Country = countries,
+  Time_Seconds = as.numeric(model_times)
+)
+lapply(models, summary)
+```
+
+```{r}
+timing_table |> arrange(desc(Time_Seconds))
+```
+
+It can be seen that "Other" took the longest running time, then US and then India. This makes sense as those are the bigger countries while countries like Lithuania and Nigeria are smaller and have less data.
+
+```{r}
+forum_results <- data.frame()
+
+for (ctry in countries) {
+  model <- models[[as.character(ctry)]]
+  estimate <- fixef(model)["forum_posts_scaled"]
+  se <- sqrt(vcov(model)["forum_posts_scaled",
+                         "forum_posts_scaled"])
+  forum_results <- rbind(
+    forum_results,
+    data.frame(
+      Country = ctry,
+      Estimate = estimate,
+      SE = se,
+      Lower = estimate - 1.96 * se,
+      Upper = estimate + 1.96 * se
+    )
+  )
+}
+print(forum_results)
+ggplot(forum_results, aes(x = reorder(Country, Estimate), y = Estimate)) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = Lower, ymax = Upper), width = 0.15) +
+  coord_flip() +
+  labs(
+    title = "Effect of Forum Posts on Course Completion",
+    x = "Country",
+    y = "Estimated coefficient (log-odds)") 
+```
+
+The coefficient is positive so it suggests that more forum posts are associated with higher odds of course completion. The larger countries (US, India) have more narrow intervals which makes sense as they have more data, whereas the smaller countries (Lithuania and Nigeria) have much wider intervals. They all tend to center around slightly above .175 for the estimated log-odds coefficient.
+
+```{r}
+#part b
+library(parallel)
+optimized_time <- system.time({
+  df_scaled_fast <- df |>
+    group_by(country) |>
+    mutate(
+      across(
+        all_of(predictors),
+        ~ as.numeric(scale(.x)),
+        .names = "{.col}_scaled"
+      )
+    ) |> ungroup()
+  country_data <- split(df_scaled_fast, df_scaled_fast$country)
+  country_data <- country_data[countries]
+  fast_control <- glmerControl(calc.derivs = FALSE)
+  n_cores <- max(1, min(length(country_data),
+                        detectCores(logical = FALSE) - 1, na.rm = TRUE))
+  fast_results <- mclapply(
+    country_data,
+    function(d) {
+      timing <- system.time({
+      model <- glmer(model_formula, data = d, family = binomial(link = "logit"),
+                     control = fast_control)})
+      estimate <- fixef(model)["forum_posts_scaled"]
+      se <- sqrt(vcov(model)["forum_posts_scaled",
+                             "forum_posts_scaled"]) 
+      data.frame(
+        Estimate = estimate,
+        SE = se,
+        Lower = estimate - 1.96 * se,
+        Upper = estimate + 1.96 * se,
+        Time_Seconds = unname(timing["elapsed"]))
+    },
+    mc.cores = n_cores,
+    mc.preschedule = FALSE
+  )
+  
+  forum_results_fast <- do.call(
+    rbind,
+    Map(
+      function(result, country) {
+        result$Country <- country
+        result
+      },
+      fast_results,
+      names(country_data)))
+  rownames(forum_results_fast) <- NULL
+})
+print(optimized_time)
+print(
+  forum_results_fast[order(-forum_results_fast$Time_Seconds), c("Country", "Time_Seconds")],
+  row.names = FALSE
+)
+
+all.equal(
+  forum_results[, c("Country", "Estimate", "SE", "Lower", "Upper")],
+  forum_results_fast[, c("Country", "Estimate", "SE", "Lower", "Upper")],
+  tolerance = 1e-6,
+  check.attributes = FALSE
+)
+```
+
+It can be seen that the results match part a. I used parallel processing to minimize running time. It can be seen that parallel processing is faster in overall time, but spends more time per country. Parallel processing about 60-90 seconds faster in elapsed time than part a. However, parallel spends more time in user and system. Interestingly, parallel is also slower when you look at each country.
